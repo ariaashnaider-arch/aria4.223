@@ -620,6 +620,8 @@ func (a *App) api(w http.ResponseWriter, r *http.Request) {
 			cancel()
 		}
 		jsonReply(w, 200, a.runtimeSnapshot())
+	case r.URL.Path == "/api/awg" || strings.HasPrefix(r.URL.Path, "/api/awg/"):
+		a.awgAPI(w, r)
 	case r.URL.Path == "/api/core/reconnect" && r.Method == "POST":
 		a.reconnect(w, r)
 	case r.URL.Path == "/api/account" && r.Method == "POST":
