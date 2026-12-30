@@ -14,10 +14,10 @@ note() { printf '\n%s\n' "$*"; }
 usage() {
   cat <<'HELP'
 نصب پنل روی Linux amd64:
-  curl -fsSL https://raw.githubusercontent.com/ariaashnaider-arch/aria4.223/main/one-click-install.sh | sudo bash -s -- --domain vpn.example.com
+  curl -fsSL https://raw.githubusercontent.com/ariaashnaider-arch/aria4.223/main/one-click-install.sh | sudo bash
 
 گزینه‌ها: --domain DOMAIN  --install-dir PATH  --dry-run  --help
-دامنه باید مستقیم به IP همین سرور اشاره کند. این دستور AmneziaWG را فعال نمی‌کند.
+دامنه هنگام نصب پرسیده می‌شود، یا می‌توان آن را با --domain داد. دامنه باید به IP همان سرور اشاره کند. این دستور AmneziaWG را فعال نمی‌کند.
 HELP
 }
 while (($#)); do
