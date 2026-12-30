@@ -162,6 +162,13 @@ fullXrayButton.className = 'button secondary';
 fullXrayButton.id = 'download-xray-config';
 fullXrayButton.textContent = 'Xray همین اتصال';
 xrayButton.after(fullXrayButton);
+function completeXrayConfig(outbound) {
+  return {
+    log: {loglevel:'warning'},
+    inbounds: [{tag:'socks-in',listen:'127.0.0.1',port:10808,protocol:'socks',settings:{auth:'noauth',udp:false}}],
+    outbounds: [outbound]
+  };
+}
 fullXrayButton.addEventListener('click', async event => {
   if (!linkUser) return;
   try {
@@ -169,13 +176,38 @@ fullXrayButton.addEventListener('click', async event => {
       const data = await api('/api/client-export?email=' + encodeURIComponent(linkUser.email));
       const outbound = data.xray?.find(o => o.tag === selectedLink);
       if (!outbound) throw new Error('ابتدا یک اتصال وب WS یا XHTTP را از تب‌های بالا انتخاب کن.');
-      const config = {
-        log: {loglevel:'warning'},
-        inbounds: [{tag:'socks-in',listen:'127.0.0.1',port:10808,protocol:'socks',settings:{auth:'noauth',udp:false}}],
-        outbounds: [outbound]
-      };
+      const config = completeXrayConfig(outbound);
       download(JSON.stringify(config, null, 2), 'ariaatashin-' + outbound.tag + '.xray.json', 'application/json');
     });
     toast('فایل کامل Xray برای اتصال انتخاب‌شده دانلود شد؛ آن را به‌عنوان Custom config وارد کن.');
+  } catch (error) { toast(error.message, true); }
+});
+
+// AmneziaVPN recognizes Xray JSON with both inbounds and outbounds. This is
+// an import for an existing Xray connection, not an AmneziaWG server/profile.
+const amneziaButton = document.createElement('button');
+amneziaButton.type = 'button';
+amneziaButton.className = 'button secondary';
+amneziaButton.id = 'download-amnezia-config';
+amneziaButton.textContent = 'ورود به AmneziaVPN · JSON';
+fullXrayButton.after(amneziaButton);
+const amneziaNote = document.createElement('p');
+amneziaNote.className = 'field-note';
+amneziaNote.innerHTML = 'این فایل، اتصال Xray فعلی را در AmneziaVPN وارد می‌کند؛ پروتکل AmneziaWG نیست. <a href="https://amnezia.org/fa/downloads" target="_blank" rel="noopener noreferrer">دریافت برنامه از سایت رسمی</a>';
+amneziaButton.after(amneziaNote);
+amneziaButton.addEventListener('click', async event => {
+  if (!linkUser) return;
+  try {
+    await busy(event.currentTarget, async () => {
+      if (selectedLink === 'subscription') throw new Error('ابتدا یک اتصال VLESS یا VMess را انتخاب کن.');
+      const data = await api('/api/client-export?email=' + encodeURIComponent(linkUser.email));
+      const outbound = data.xray?.find(o => o.tag === selectedLink);
+      if (!outbound || !['vless', 'vmess'].includes(outbound.protocol)) {
+        throw new Error('برای این گزینه خروجی Xray سازگار آماده نیست؛ یک اتصال VLESS یا VMess انتخاب کن.');
+      }
+      download(JSON.stringify(completeXrayConfig(outbound), null, 2),
+        'ariaatashin-amnezia-' + selectedLink + '.json', 'application/json');
+    });
+    toast('در AmneziaVPN روی + بزن، «فایل تنظیمات اتصال» را انتخاب کن و JSON دانلودشده را وارد کن.');
   } catch (error) { toast(error.message, true); }
 });
