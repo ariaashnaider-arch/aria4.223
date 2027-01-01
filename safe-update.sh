@@ -10,7 +10,7 @@ say() { printf '%s\n' "$*"; }
 
 [[ ${EUID} == 0 ]] || die 'این دستور باید با sudo روی خود سرور اجرا شود.'
 [[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] || die 'فقط Linux x86_64 پشتیبانی می‌شود.'
-for c in docker git curl tar flock df awk; do command -v "$c" >/dev/null || die "ابزار $c نصب نیست."; done
+for c in docker git curl tar flock df awk python3; do command -v "$c" >/dev/null || die "ابزار $c نصب نیست."; done
 docker compose version >/dev/null || die 'افزونهٔ Docker Compose نصب نیست.'
 docker info >/dev/null || die 'Docker در دسترس نیست.'
 exec 9>/var/lock/ariaatashin-safe-update.lock
@@ -82,6 +82,19 @@ if ! docker compose -p "$project" -f compose.vps.yaml config --quiet ||
   git reset --hard "$old_commit"
   die 'پیکربندی یا Volume داده در نسخهٔ جدید معتبر نیست؛ پنل قبلی روشن ماند.'
 fi
+new_data_volume=$(docker compose -p "$project" -f compose.vps.yaml config --format json | python3 -c '
+import json,sys
+try:
+    c=json.load(sys.stdin)
+    source=next(v["source"] for v in c["services"]["panel"]["volumes"] if v["target"]=="/data" and v["type"]=="volume")
+    print(c["volumes"][source]["name"])
+except (KeyError, StopIteration, TypeError):
+    sys.exit(1)
+') || { git reset --hard "$old_commit"; die 'نتوانستم Volume دادهٔ نسخهٔ جدید را تأیید کنم.'; }
+[[ $new_data_volume == "$data_volume" ]] || {
+  git reset --hard "$old_commit"
+  die 'نسخهٔ جدید به Volume دیگری اشاره می‌کند؛ برای جلوگیری از گم‌شدن کاربران آپدیت متوقف شد.'
+}
 
 if (( need_panel )); then
   old_image=$(docker inspect -f '{{.Image}}' "$panel_id")
