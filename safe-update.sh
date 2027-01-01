@@ -50,14 +50,18 @@ for file in "${changed[@]}"; do
   case "$file" in
     compose.vps.yaml|compose.yaml|Dockerfile|go.mod|go.sum|*.go|web/*|internal/*|cmd/*|scripts/*|relays/*) need_panel=1 ;;
   esac
-  case "$file" in Caddyfile) need_caddy=1 ;; esac
+  case "$file" in Caddyfile|compose.vps.yaml) need_caddy=1 ;; esac
 done
 
-if (( need_panel || need_caddy )); then
-  # Builds can need several GB of temporary layers. Never fill the live disk.
-  free_kib=$(df -Pk "$(docker info -f '{{.DockerRootDir}}')" | awk 'NR==2 {print $4}')
-  [[ $free_kib =~ ^[0-9]+$ && $free_kib -ge 3145728 ]] || die 'کمتر از ۳ گیگابایت فضای آزاد Docker وجود دارد. ابتدا دیسک را افزایش بده؛ پنل فعلی دست‌نخورده است.'
+if (( !need_panel && !need_caddy )); then
+  git merge --ff-only "$new_commit"
+  say 'فقط فایل‌های راهنما/اسکریپت تغییر کرده‌اند؛ پنل و اتصال‌ها ری‌استارت نشدند.'
+  exit 0
 fi
+
+# Builds can need several GB of temporary layers. Never fill the live disk.
+free_kib=$(df -Pk "$(docker info -f '{{.DockerRootDir}}')" | awk 'NR==2 {print $4}')
+[[ $free_kib =~ ^[0-9]+$ && $free_kib -ge 3145728 ]] || die 'کمتر از ۳ گیگابایت فضای آزاد Docker وجود دارد. ابتدا دیسک را افزایش بده؛ پنل فعلی دست‌نخورده است.'
 
 backup_root=/var/backups/ariaatashin
 mkdir -p "$backup_root"
@@ -73,22 +77,28 @@ say "بکاپ خصوصی در $backup_dir ذخیره شد."
 
 say 'به‌روزرسانی فایل‌های پروژه…'
 git merge --ff-only "$new_commit"
-if (( !need_panel && !need_caddy )); then
-  say 'فقط فایل‌های راهنما/اسکریپت تغییر کرده‌اند؛ پنل و اتصال‌ها ری‌استارت نشدند.'
-  exit 0
+if ! docker compose -p "$project" -f compose.vps.yaml config --quiet ||
+   ! docker compose -p "$project" -f compose.vps.yaml config --volumes | grep -qx atia-data; then
+  git reset --hard "$old_commit"
+  die 'پیکربندی یا Volume داده در نسخهٔ جدید معتبر نیست؛ پنل قبلی روشن ماند.'
 fi
-
-docker compose -p "$project" -f compose.vps.yaml config --quiet || die 'پیکربندی نسخهٔ جدید معتبر نیست؛ کانتینر قبلی همچنان اجراست.'
-docker compose -p "$project" -f compose.vps.yaml config --volumes | grep -qx atia-data || die 'Volume داده در Compose تازه نیست؛ کانتینر قبلی همچنان اجراست.'
 
 if (( need_panel )); then
   old_image=$(docker inspect -f '{{.Image}}' "$panel_id")
   rollback_tag="ariaatashin-rollback:${old_commit:0:12}"
   docker image tag "$old_image" "$rollback_tag"
   say 'ساخت نسخهٔ جدید در حالی که پنل فعلی روشن است…'
-  docker compose -p "$project" -f compose.vps.yaml build panel || die 'ساخت نسخهٔ جدید شکست خورد؛ پنل فعلی همچنان اجراست.'
+  if ! docker compose -p "$project" -f compose.vps.yaml build panel; then
+    git reset --hard "$old_commit"
+    die 'ساخت نسخهٔ جدید شکست خورد؛ پنل فعلی همچنان اجراست.'
+  fi
   say 'جایگزینی پنل؛ اتصال‌های جاری ممکن است چند ثانیه دوباره وصل شوند…'
-  docker compose -p "$project" -f compose.vps.yaml up -d --no-deps --no-build panel
+  if ! docker compose -p "$project" -f compose.vps.yaml up -d --no-deps --no-build panel; then
+    git reset --hard "$old_commit"
+    docker image tag "$rollback_tag" "${project}-panel:latest"
+    docker compose -p "$project" -f compose.vps.yaml up -d --no-deps --no-build --force-recreate panel || true
+    die "جایگزینی انجام نشد. بکاپ در $backup_dir است؛ وضعیت پنل را بررسی کن."
+  fi
   ready=0
   for _ in {1..60}; do
     if curl -fsS --max-time 2 http://127.0.0.1:8080/health | grep -q '"ready":true'; then ready=1; break; fi
