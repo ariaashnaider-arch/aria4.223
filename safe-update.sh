@@ -16,8 +16,14 @@ docker info >/dev/null || die 'Docker در دسترس نیست.'
 exec 9>/var/lock/ariaatashin-safe-update.lock
 flock -n 9 || die 'آپدیت دیگری در حال اجراست.'
 
-mapfile -t panels < <(docker ps --filter "label=com.docker.compose.project=$project" --filter 'label=com.docker.compose.service=panel' --format '{{.ID}}')
-[[ ${#panels[@]} == 1 ]] || die 'دقیقاً یک کانتینر panel روشن از نصب Compose پیدا نشد؛ برای حفظ داده آپدیت متوقف شد.'
+running_ids=$(docker ps --format '{{.ID}}') || die 'فهرست کانتینرهای روشن از Docker دریافت نشد.'
+panels=()
+while IFS= read -r id; do
+  [[ -n "$id" ]] || continue
+  compose_labels=$(docker inspect -f '{{ index .Config.Labels "com.docker.compose.project" }}:{{ index .Config.Labels "com.docker.compose.service" }}' "$id") || die "برچسب کانتینر $id خوانده نشد."
+  [[ "$compose_labels" == "$project:panel" ]] && panels+=("$id")
+done <<< "$running_ids"
+[[ ${#panels[@]} == 1 ]] || die "به‌جای یک پنل روشن از پروژهٔ $project، ${#panels[@]} مورد پیدا شد؛ برای حفظ داده آپدیت متوقف شد."
 panel_id=${panels[0]}
 install_dir=$(docker inspect -f '{{ index .Config.Labels "com.docker.compose.project.working_dir" }}' "$panel_id")
 config_files=$(docker inspect -f '{{ index .Config.Labels "com.docker.compose.project.config_files" }}' "$panel_id")
