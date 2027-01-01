@@ -46,11 +46,12 @@ git merge-base --is-ancestor "$old_commit" "$new_commit" || die 'تاریخچه�
 mapfile -t changed < <(git diff --name-only "$old_commit" "$new_commit")
 need_panel=0
 need_caddy=0
+caddyfile_changed=0
 for file in "${changed[@]}"; do
   case "$file" in
     compose.vps.yaml|compose.yaml|Dockerfile|go.mod|go.sum|*.go|web/*|internal/*|cmd/*|scripts/*|relays/*) need_panel=1 ;;
   esac
-  case "$file" in Caddyfile|compose.vps.yaml) need_caddy=1 ;; esac
+  case "$file" in Caddyfile) need_caddy=1; caddyfile_changed=1 ;; compose.vps.yaml) need_caddy=1 ;; esac
 done
 
 if (( !need_panel && !need_caddy )); then
@@ -127,5 +128,8 @@ if (( need_panel )); then
 fi
 if (( need_caddy )); then
   docker compose -p "$project" -f compose.vps.yaml up -d --no-deps caddy
+  if (( caddyfile_changed )); then
+    docker compose -p "$project" -f compose.vps.yaml exec -T caddy caddy reload --config /etc/caddy/Caddyfile
+  fi
 fi
 say "آپدیت انجام شد. داده‌ها در Volume $data_volume باقی ماندند؛ بکاپ: $backup_dir"
