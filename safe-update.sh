@@ -10,7 +10,7 @@ say() { printf '%s\n' "$*"; }
 
 [[ ${EUID} == 0 ]] || die 'این دستور باید با sudo روی خود سرور اجرا شود.'
 [[ $(uname -s) == Linux && $(uname -m) == x86_64 ]] || die 'فقط Linux x86_64 پشتیبانی می‌شود.'
-for c in docker git curl tar flock df awk python3; do command -v "$c" >/dev/null || die "ابزار $c نصب نیست."; done
+for c in docker git curl tar flock df du awk python3; do command -v "$c" >/dev/null || die "ابزار $c نصب نیست."; done
 docker compose version >/dev/null || die 'افزونهٔ Docker Compose نصب نیست.'
 docker info >/dev/null || die 'Docker در دسترس نیست.'
 exec 9>/var/lock/ariaatashin-safe-update.lock
@@ -60,21 +60,28 @@ if (( !need_panel && !need_caddy )); then
   exit 0
 fi
 
-# Builds can need several GB of temporary layers. Never fill the live disk.
+# Reserve room for the backup and new build. Never fill the live disk.
+if (( need_panel )); then reserve_kib=3145728; else reserve_kib=262144; fi
 free_kib=$(df -Pk "$(docker info -f '{{.DockerRootDir}}')" | awk 'NR==2 {print $4}')
-[[ $free_kib =~ ^[0-9]+$ && $free_kib -ge 3145728 ]] || die 'کمتر از ۳ گیگابایت فضای آزاد Docker وجود دارد. ابتدا دیسک را افزایش بده؛ پنل فعلی دست‌نخورده است.'
+[[ $free_kib =~ ^[0-9]+$ && $free_kib -ge $reserve_kib ]] || die 'فضای آزاد Docker برای آپدیت کافی نیست. ابتدا دیسک را افزایش بده؛ پنل فعلی دست‌نخورده است.'
 
+mountpoint=$(docker volume inspect -f '{{.Mountpoint}}' "$data_volume")
+[[ -d "$mountpoint" ]] || die 'مسیر Volume داده پیدا نشد.'
 backup_root=/var/backups/ariaatashin
 mkdir -p "$backup_root"
+backup_kib=$(du -sk "$mountpoint" | awk '{print $1}')
+backup_free_kib=$(df -Pk "$backup_root" | awk 'NR==2 {print $4}')
+[[ $backup_kib =~ ^[0-9]+$ && $backup_free_kib =~ ^[0-9]+$ && $backup_free_kib -ge $((backup_kib + reserve_kib)) ]] || die 'فضای کافی برای بکاپ و آپدیت وجود ندارد؛ پنل فعلی دست‌نخورده است.'
+
 backup_dir=$(mktemp -d "$backup_root/update-XXXXXXXX")
 chmod 0700 "$backup_dir"
 cp -p .env "$backup_dir/env"
-mountpoint=$(docker volume inspect -f '{{.Mountpoint}}' "$data_volume")
-[[ -d "$mountpoint" ]] || die 'مسیر Volume داده پیدا نشد.'
 # The live archive is a safety copy; the running volume stays authoritative.
 tar -C "$mountpoint" -czf "$backup_dir/data.tar.gz" . || die 'بکاپ داده کامل نشد؛ پنل فعلی تغییر نکرده است.'
 tar -tzf "$backup_dir/data.tar.gz" >/dev/null || die 'بکاپ داده خواندنی نیست؛ پنل فعلی تغییر نکرده است.'
 say "بکاپ خصوصی در $backup_dir ذخیره شد."
+free_after_backup=$(df -Pk "$(docker info -f '{{.DockerRootDir}}')" | awk 'NR==2 {print $4}')
+[[ $free_after_backup =~ ^[0-9]+$ && $free_after_backup -ge $reserve_kib ]] || die 'بعد از بکاپ فضای کافی برای ساخت نسخهٔ جدید نماند؛ پنل فعلی دست‌نخورده است.'
 
 say 'به‌روزرسانی فایل‌های پروژه…'
 git merge --ff-only "$new_commit"
@@ -106,7 +113,7 @@ if (( need_panel )); then
     git reset --hard "$old_commit"
     die 'ساخت نسخهٔ جدید شکست خورد؛ پنل فعلی همچنان اجراست.'
   fi
-  say 'جایگزینی پنل؛ اتصال‌های جاری ممکن است چند ثانیه دوباره وصل شوند…'
+  say 'جایگزینی پنل؛ اتصال‌های جاری ممکن است موقتاً قطع و دوباره وصل شوند…'
   if ! docker compose -p "$project" -f compose.vps.yaml up -d --no-deps --no-build panel; then
     git reset --hard "$old_commit"
     docker image tag "$rollback_tag" "${project}-panel:latest"
